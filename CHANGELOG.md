@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.2 - 2026-12-15
+
+- Enforce `linkedCaller` and packet length bounds on `SendMessageRequest` (and pass the raw caller address rather than integer-encoded IP to `linkedCaller` on `ServerListRequest`).
+- Filter out NAT-incompatible rooms (`strict x strict` and `strict x moderate`, with same-LAN exception and fail-open on unknown) in `filter.go` when NAT classification is available.
+- Vendors wfc-common v0.9.3.
+
 ## v0.3.0 - 2026-11-05
 
 - WFC_PROXY_LISTEN: a second, loopback-only listener for connections relayed by wfc-front with a PROXY v2 header (real player addresses, prds#149). The direct port is unchanged. Vendors wfc-common v0.9.0.

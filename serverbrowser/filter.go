@@ -1,11 +1,44 @@
 package serverbrowser
 
 import (
+	"openpak/wfc-common/common"
 	"openpak/wfc-common/filter"
 	"openpak/wfc-common/logging"
+	"regexp"
 
 	"github.com/logrusorgru/aurora/v3"
 )
+
+var regexCallerPID = regexp.MustCompile(`dwc_pid\s*!=\s*(\d{1,10})`)
+
+// callerNATClass resolves the searching client's NAT class from the QR2 server directory
+// (first by matching the dwc_pid excluded in the filter expression, then by matching the
+// caller's public IP). Returns common.NATClassUnknown when unavailable (fail-open).
+func callerNATClass(servers []map[string]string, queryGame, expression, callerPublicIP string) string {
+	if match := regexCallerPID.FindStringSubmatch(expression); match != nil {
+		pid := match[1]
+		for _, server := range servers {
+			if server["dwc_pid"] == pid && (queryGame == "" || server["gamename"] == queryGame) {
+				if nat := common.NormalizeNATClass(server["+natclass"]); nat != common.NATClassUnknown {
+					return nat
+				}
+			}
+		}
+	}
+	if callerPublicIP != "" {
+		for _, server := range servers {
+			if queryGame != "" && server["gamename"] != queryGame {
+				continue
+			}
+			if server["publicip"] == callerPublicIP || server["+gppublicip"] == callerPublicIP {
+				if nat := common.NormalizeNATClass(server["+natclass"]); nat != common.NATClassUnknown {
+					return nat
+				}
+			}
+		}
+	}
+	return common.NATClassUnknown
+}
 
 // DWC makes requests in the following formats:
 // Matching ver 03: dwc_mver = %d and dwc_pid != %u and maxplayers = %d and numplayers < %d and dwc_mtype = %d and dwc_hoststate = %u and dwc_suspend = %u and (%s)
@@ -16,6 +49,10 @@ import (
 // Example: dwc_mver = 90 and dwc_pid != 43 and maxplayers = 11 and numplayers < 11 and dwc_mtype = 0 and dwc_hoststate = 2 and dwc_suspend = 0 and (rk = 'vs' and ev >= 4250 and ev <= 5750 and p = 0)
 
 func filterServers(moduleName string, servers []map[string]string, queryGame string, expression string) []map[string]string {
+	return filterServersWithNAT(moduleName, servers, queryGame, expression, "", common.NATClassUnknown)
+}
+
+func filterServersWithNAT(moduleName string, servers []map[string]string, queryGame string, expression string, callerPublicIP string, callerNAT string) []map[string]string {
 	// Matchmaking search
 	tree, err := filter.Parse(expression)
 	if err != nil {
@@ -35,6 +72,11 @@ func filterServers(moduleName string, servers []map[string]string, queryGame str
 		}
 
 		if server["dwc_mver"] == "90" && (server["dwc_hoststate"] != "0" && server["dwc_hoststate"] != "2") {
+			continue
+		}
+
+		sameLAN := callerPublicIP != "" && (server["publicip"] == callerPublicIP || server["+gppublicip"] == callerPublicIP)
+		if !common.NATCompatible(callerNAT, server["+natclass"], sameLAN) {
 			continue
 		}
 

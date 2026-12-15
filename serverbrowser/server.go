@@ -173,7 +173,7 @@ func handleServerListRequest(moduleName string, connIndex uint64, address string
 	callerPublicIP, _ := common.IPFormatToString(address)
 
 	servers := []map[string]string{}
-	if options&NoServerListOption == 0 && filter != "" && filter != " " && filter != "0" && linkedCaller(callerPublicIP) {
+	if options&NoServerListOption == 0 && filter != "" && filter != " " && filter != "0" && linkedCaller(address) {
 		rows, err := qr2.GetSessionServers()
 		if err != nil {
 			common.CloseConnection(ServerName, connIndex)
@@ -183,7 +183,8 @@ func handleServerListRequest(moduleName string, connIndex uint64, address string
 			// Self lookup is handled differently
 			servers = filterSelfLookup(moduleName, rows, queryGame, match[1], callerPublicIP)
 		} else {
-			servers = filterServers(moduleName, rows, queryGame, filter)
+			callerNAT := callerNATClass(rows, queryGame, filter, callerPublicIP)
+			servers = filterServersWithNAT(moduleName, rows, queryGame, filter, callerPublicIP, callerNAT)
 		}
 	}
 
@@ -339,13 +340,23 @@ func handleServerListRequest(moduleName string, connIndex uint64, address string
 	}
 }
 
+var sendClientMessageFn = qr2.SendClientMessage
+
 func handleSendMessageRequest(moduleName string, connIndex uint64, address string, buffer []byte) {
 	common.MaybeUnused(connIndex)
+	if len(buffer) < 9 {
+		logging.Error(moduleName, "Invalid send message length")
+		return
+	}
+	if !linkedCaller(address) {
+		logging.Warn(moduleName, "Refused SendMessageRequest from unlinked caller")
+		return
+	}
 	// Read search ID from buffer
 	searchID := uint64(binary.BigEndian.Uint32(buffer[3:7]))
 	searchID |= uint64(binary.BigEndian.Uint16(buffer[7:9])) << 32
 
 	logging.Notice(moduleName, "Send message from to", aurora.Cyan(fmt.Sprintf("%012x", searchID)))
 
-	go qr2.SendClientMessage(address, searchID, buffer[9:])
+	go sendClientMessageFn(address, searchID, buffer[9:])
 }
